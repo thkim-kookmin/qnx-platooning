@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Platoon telemetry</title>
+<meta name="claude:search" content="A telemetry dashboard for recording a demo video of two robot cars platooning. Load a driving video and the follower's CSV log; they play back in sync with a scrolling log console, a large CACC/ACC mode indicator, V2V link status, gap and loop-timing charts. Dark navy control-room look, made for screen recording.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@600;800&family=Red+Hat+Mono:wght@400;600&family=Red+Hat+Text:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#0b1433;--panel:#111d45;--line:#22305f;--ink:#eef1fb;--mute:#9aa5c9;--gap:#2fb0b6;--ref:#c9cfe6;--ok:#3ccf7a;--warn:#e07a33;--bad:#e8452c;--hi:#f7e463}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 "Red Hat Text",system-ui,sans-serif;overflow-x:clip}
+h1,h2{font-family:"Red Hat Display",sans-serif;margin:0;line-height:1.05}
+button,input,select{font:inherit;color:inherit}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+#bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 16px;background:#060c22;border-bottom:1px solid var(--line);font-size:14px}
+#bar label.f,#bar button,#bar select{background:var(--panel);border:1px solid #33447e;border-radius:8px;padding:8px 12px;cursor:pointer;min-height:40px;display:inline-flex;align-items:center;gap:6px}
+#bar button:hover,#bar label.f:hover{border-color:var(--gap)}
+#bar button:focus-visible,#bar label.f:focus-within{outline:2px solid var(--hi);outline-offset:2px}
+#bar input[type=file]{display:none}
+#bar input[type=number]{width:90px;background:var(--panel);border:1px solid #33447e;border-radius:8px;padding:8px;font-size:16px}
+#bar .sep{width:1px;height:28px;background:var(--line)}
+#bar .hint{color:var(--mute)}
+body.rec #bar{display:none}
+</style>
+<div id="bar">
+  <label class="f">Follower CSV<input type="file" id="fCsv" accept=".csv,text/csv,text/plain"></label>
+  <label class="f">Driving video<input type="file" id="fVid" accept="video/*"></label>
+  <button id="bDemo">Demo data</button>
+  <span class="sep"></span>
+  <button id="bPlay">▶ Play</button>
+  <button id="bRestart">⟲ Start</button>
+  <select id="sSpeed" aria-label="Playback speed"><option value="1">1×</option><option value="0.5">0.5×</option><option value="0.25">0.25×</option></select>
+  <span class="sep"></span>
+  <button id="bSyncMove" title="Pause the video on the frame where the follower starts moving, then press">Sync: car starts moving here</button>
+  <span>offset ms</span><input type="number" id="nOff" value="0" step="100" aria-label="Log offset in ms">
+  <button id="bM">−100</button><button id="bP">+100</button>
+  <span class="sep"></span>
+  <button id="bRec">Record view (H)</button>
+  <button id="bFull">Fullscreen</button>
+  <span class="hint" id="hint">Load the follower CSV and the video. Space = play/pause, H = hide this bar.</span>
+</div>
+
+<style>
+#app{display:grid;grid-template-columns:auto minmax(0,1fr);gap:16px;padding:20px;height:calc(100vh - 61px)}
+body.rec #app{height:100vh}
+#right{display:grid;grid-template-rows:auto minmax(0,1fr) minmax(0,1.05fr);gap:14px;min-height:0}
+header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:end;gap:8px 24px}
+header h1{font-size:clamp(24px,2.3vw,42px);font-weight:800}
+header p{margin:4px 0 0;color:var(--mute);font-size:clamp(13px,.95vw,17px)}
+#clock{font:600 clamp(22px,2vw,36px)/1 "Red Hat Mono",monospace;color:var(--hi);white-space:nowrap}
+#demoTag{display:none;background:var(--bad);color:#fff;font-weight:700;padding:4px 10px;border-radius:6px;font-size:14px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px 16px;overflow:hidden;display:flex;flex-direction:column;min-height:0}
+.panel h2{font-size:15px;font-weight:600;color:var(--mute);margin-bottom:8px;font-family:"Red Hat Text",sans-serif}
+@media(max-width:900px){#app{grid-template-columns:1fr;height:auto}#right{grid-template-rows:auto}}
+</style>
+<main id="app">
+
+<style>
+#vidP{padding:0;background:#000;width:420px}
+#vidP .top{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:0 14px;height:56px;background:#060c22;border-bottom:1px solid var(--line);flex:none}
+#vidP .top span{color:var(--mute);font-size:14px}
+#badge{font:800 20px/1 "Red Hat Display",sans-serif;padding:8px 12px;border-radius:8px;background:#1a2758;color:var(--mute)}
+#badge.CACC,#badge.FF{background:var(--ok);color:#06210f}
+#badge.ACC{background:var(--warn);color:#2a1205}
+#badge.STOP{background:var(--bad);color:#fff}
+#slot{flex:1;position:relative;display:flex;align-items:center;justify-content:center;min-height:0}
+#vid{width:100%;height:100%;object-fit:contain;display:none}
+#vidHint{color:var(--mute);padding:20px;text-align:center}
+body.render #vidHint{display:none}
+</style>
+<section class="panel" id="vidP">
+  <div class="top"><span>Track camera</span><b id="badge">—</b></div>
+  <div id="slot"><video id="vid" playsinline muted></video><div id="vidHint">Driving video goes here</div></div>
+</section>
+
+<div id="right">
+<header>
+  <div><h1>Fault-tolerant platooning on QNX 8.0</h1>
+  <p>Follower telemetry, replayed in sync from its on-board log (20 ms rows) <span id="demoTag">DEMO DATA — load your CSV</span></p></div>
+  <div id="clock">t = —</div>
+</header>
+
+<style>
+#row1{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:14px;min-height:0}
+#log{flex:1;font:clamp(12px,.78vw,15px)/1.5 "Red Hat Mono",monospace;overflow:hidden;display:flex;flex-direction:column;justify-content:flex-end;white-space:pre-wrap}
+#log div{color:var(--mute)}
+#log .ev{color:var(--ink)}
+#log .w{color:var(--warn);font-weight:600}
+#log .g{color:var(--ok);font-weight:600}
+#log .b{color:var(--bad);font-weight:600}
+#log div:last-child{background:#1a2758}
+#stat{display:grid;grid-template-rows:minmax(0,1fr) minmax(0,1.3fr);gap:10px;min-height:0}
+#mode{border-radius:12px;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;padding:8px;background:#1a2758;border:3px solid #33447e;transition:background .2s,border-color .2s}
+#mode .lab{font-size:13px;color:var(--mute)}
+#mode .big{font:800 clamp(34px,3.6vw,68px)/1 "Red Hat Display",sans-serif;margin:4px 0}
+#mode .sub{font-size:clamp(12px,.85vw,16px)}
+#mode.CACC,#mode.FF{background:#0f3a2c;border-color:var(--ok)}#mode.CACC .big,#mode.FF .big{color:var(--ok)}
+#mode.ACC{background:#43230f;border-color:var(--warn)}#mode.ACC .big{color:var(--warn)}
+#mode.STOP{background:#4a1510;border-color:var(--bad)}#mode.STOP .big{color:var(--bad)}
+#tiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.tile{background:#0d1838;border:1px solid var(--line);border-radius:10px;padding:6px 12px;display:flex;flex-direction:column;justify-content:center}
+.tile .k{font-size:13px;color:var(--mute)}
+.tile .v{font:600 clamp(18px,1.5vw,28px)/1.15 "Red Hat Mono",monospace}
+.tile .v small{font-size:.55em;color:var(--mute);font-weight:400}
+#link.lost{border-color:var(--bad)}#link.lost .v{color:var(--bad)}
+</style>
+<div id="row1">
+  <section class="panel"><h2>Follower log</h2><div id="log"></div></section>
+  <section id="stat">
+    <div id="mode"><span class="lab">Follower control mode</span><span class="big" id="mBig">—</span><span class="sub" id="mSub">waiting for data</span></div>
+    <div id="tiles">
+      <div class="tile" id="link"><span class="k">V2V link (Wi-Fi UDP, 50 Hz)</span><span class="v" id="vLink">—</span></div>
+      <div class="tile"><span class="k">Gap to leader / target</span><span class="v" id="vGap">—</span></div>
+      <div class="tile"><span class="k">Speed cmd: follower / leader</span><span class="v" id="vSpd">—</span></div>
+      <div class="tile"><span class="k">Control loop lateness</span><span class="v" id="vLate">—</span></div>
+    </div>
+  </section>
+</div>
+
+<style>
+#chP{gap:6px}
+.ch{flex:1;display:flex;flex-direction:column;min-height:0}
+.ch .hd{display:flex;gap:14px;align-items:center;font-size:13px;color:var(--mute);flex-wrap:wrap}
+.ch .hd b{color:var(--ink);font-weight:600;font-size:14px}
+.sw{display:inline-block;width:18px;height:3px;border-radius:2px;vertical-align:middle;margin-right:5px}
+.ch svg{flex:1;width:100%;min-height:0;display:block}
+.ch svg text{fill:var(--mute);font:12px "Red Hat Text",sans-serif}
+#tip{position:fixed;pointer-events:none;background:#060c22;border:1px solid #33447e;border-radius:8px;padding:6px 10px;font:13px/1.4 "Red Hat Mono",monospace;display:none;z-index:9;white-space:pre}
+</style>
+<section class="panel" id="chP">
+  <div class="ch" style="flex:1.5">
+    <div class="hd"><b>Gap (cm)</b><span><i class="sw" style="background:var(--gap)"></i>measured (ultrasonic)</span><span><i class="sw" style="background:repeating-linear-gradient(90deg,var(--ref) 0 4px,transparent 4px 7px)"></i>target</span><span><i class="sw" style="background:var(--warn);height:10px;opacity:.45"></i>ACC</span><span><i class="sw" style="background:var(--bad);height:6px"></i>no V2V packets</span></div>
+    <svg id="cGap" role="img" aria-label="Gap over time with mode shading"></svg>
+  </div>
+  <div class="ch">
+    <div class="hd"><b>Control loop lateness (ms)</b><span>stays flat while V2V is down: control thread (prio 30) runs above V2V threads (prio 22)</span></div>
+    <svg id="cLate" role="img" aria-label="Control loop lateness over time"></svg>
+  </div>
+</section>
+</div>
+</main>
+<div id="tip"></div>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const COLS=['t_ms','late_us','state','mode','cut','L','R','v_cmd','v_lead','v2v_age_ms','gap_cm','gap_ref_cm','gap_rate','lane_err'];
+const LOST_MS=300, NOECHO=500, GAP_TOP=80;
+let R=[], EV=[], tMove=0, tEnd=0, inferred=false, vA=0, vB=0;
+let playing=false, tNow=0, last=0, offset=0, aspect=9/16;
+const vid=$('vid');
+
+const num=v=>{const n=parseFloat(v);return Number.isFinite(n)&&/^\s*-?[\d.]/.test(v)?n:v};
+function parse(text){
+  const lines=text.split(/\r?\n/).filter(l=>l.trim());
+  if(!lines.length) return [];
+  let cols=COLS, i0=0;
+  const first=lines[0].split(',');
+  if(isNaN(parseFloat(first[0]))){cols=first.map(s=>s.trim().replace(/\(.*\)/,'').toLowerCase());i0=1}
+  const rows=[];
+  for(let i=i0;i<lines.length;i++){
+    const c=lines[i].split(','), r={};
+    cols.forEach((k,j)=>r[k]=c[j]===undefined?'':num(c[j].trim()));
+    if(typeof r.t_ms==='number') rows.push(r);
+  }
+  return rows;
+}
+function modeOf(r){
+  const st=String(r.state).toUpperCase(), s=String(r.mode).toUpperCase();
+  if(/^(LOST|STOP|ESTOP)/.test(st)) return 'STOP';
+  if(s.includes('FF')) return 'FF';
+  if(s.includes('CACC')) return 'CACC';
+  if(/\bACC\b/.test(s)) return 'ACC';
+  inferred=true;
+  return (r.v2v_age_ms<0||r.v2v_age_ms>500)?'ACC':'CACC';
+}
+const gapOk=v=>typeof v==='number'&&v>0&&v<NOECHO;
+const ageLost=r=>r.v2v_age_ms<0||r.v2v_age_ms>LOST_MS;
+function load(rows,demo){
+  if(!rows.length){$('hint').textContent='Could not read any rows from that CSV.';return}
+  inferred=false;
+  const t0=rows[0].t_ms;
+  R=rows.map(r=>({...r,t:r.t_ms-t0,m:modeOf(r)}));
+  tEnd=R[R.length-1].t; vA=0; vB=tEnd;
+  const mv=R.find(r=>(+r.L||0)>0||(+r.R||0)>0); tMove=mv?mv.t:0;
+  $('demoTag').style.display=demo?'inline-block':'none';
+  buildEvents(); drawAll(); tNow=0; render(true);
+  $('hint').textContent=`${R.length} rows, ${(tEnd/1000).toFixed(1)} s`+(inferred?' · mode column not found, inferred from V2V age':'')+(vid.src?'':' · now load the video');
+}
+const f1=x=>(x/1000).toFixed(2).padStart(6,' ');
+const fmt=v=>typeof v==='number'?Math.round(v):'—';
+const gtxt=v=>gapOk(v)?Math.round(v):'—';
+function buildEvents(){
+  EV=[]; let pm=null, ps=null, lost=null, nextStat=0, linkSeen=false;
+  const add=(t,txt,c)=>EV.push({t,txt:`[${f1(t)}s] ${txt}`,c});
+  add(0,'follower started · ultrasonic + V2V rx','ev');
+  for(const r of R){
+    if(r.m!==pm){
+      if(pm) add(r.t,`${pm==='FF'?'CACC':pm} -> ${r.m==='FF'?'CACC (leader speed only)':r.m}`+(r.m==='ACC'?` · no V2V for ${Math.round(r.v2v_age_ms)} ms`:r.m==='CACC'?' · V2V OK':''),r.m==='ACC'?'w':r.m==='STOP'?'b':'g');
+      else add(r.t,`mode ${r.m}`+(r.v2v_age_ms<0?' · waiting for leader V2V':''),'ev');
+      pm=r.m;
+    }
+    if(r.v2v_age_ms>=0&&!linkSeen){linkSeen=true;add(r.t,'first V2V packet from leader','g')}
+    const l=linkSeen&&r.v2v_age_ms>LOST_MS;
+    if(lost===false&&l) add(r.t,`V2V packets stopped (${Math.round(r.v2v_age_ms)} ms)`,'b');
+    if(lost===true&&!l) add(r.t,'V2V packets received again','g');
+    if(linkSeen) lost=l;
+    const st=String(r.state).toUpperCase();
+    if(ps!==null&&st!==ps&&!(/RUN|COAST/.test(st)&&/RUN|COAST/.test(ps))) add(r.t,`state ${ps} -> ${st}`,'ev');
+    ps=st;
+    if(r===R.find(x=>x.t===tMove)&&tMove) add(r.t,'follower starts moving','ev');
+    if(r.t>=nextStat){ add(r.t,`${(r.m==='FF'?'CACC':r.m).padEnd(4)} gap ${gtxt(r.gap_cm)}/${fmt(r.gap_ref_cm)}  v ${fmt(r.v_cmd)}/${r.v_lead>=0?fmt(r.v_lead):'—'}  v2v ${r.v2v_age_ms<0?'—':Math.round(r.v2v_age_ms)+'ms'}  late ${(r.late_us/1000).toFixed(2)}ms`,''); nextStat+=1000 }
+  }
+  EV.sort((a,b)=>a.t-b.t);
+}
+function idx(t){let lo=0,hi=R.length-1;if(t<=R[0].t)return 0;while(lo<hi){const m=(lo+hi+1)>>1;if(R[m].t<=t)lo=m;else hi=m-1}return lo}
+
+let lastEv=-2;
+function render(force){
+  if(!R.length) return;
+  const t=tNow, before=t<0;
+  $('clock').textContent=before?'t = —':`t = ${(Math.min(t,tEnd)/1000).toFixed(2)} s`;
+  const r=R[idx(Math.max(0,t))];
+  const m=before?'':r.m;
+  $('mode').className=m; $('badge').className=m;
+  $('mBig').textContent=before?'—':(m==='FF'?'CACC':m);
+  $('badge').textContent=before?'—':(m==='FF'?'CACC · FF':m);
+  $('mSub').textContent=before?'waiting':m==='CACC'?'V2V + ultrasonic · target gap 25 cm':m==='FF'?'corner: tracking leader speed only':m==='ACC'?(r.v2v_age_ms<0?'no V2V yet · ultrasonic only':'V2V lost → ultrasonic only · target 40 cm'):'stopped';
+  const lost=!before&&r.v2v_age_ms>LOST_MS;
+  $('link').className='tile'+(lost?' lost':'');
+  $('vLink').innerHTML=before?'—':r.v2v_age_ms<0?'WAITING <small>no packets yet</small>':(lost?`NO PACKETS <small>${(r.v2v_age_ms/1000).toFixed(2)} s</small>`:`OK <small>${Math.round(r.v2v_age_ms)} ms ago</small>`);
+  $('vGap').innerHTML=before?'—':(gapOk(r.gap_cm)?`${Math.round(r.gap_cm)} <small>/ ${fmt(r.gap_ref_cm)} cm</small>`:`— <small>no echo / ${fmt(r.gap_ref_cm)} cm</small>`);
+  $('vSpd').innerHTML=before?'—':`${fmt(r.v_cmd)} <small>/ ${r.v_lead>=0?fmt(r.v_lead):'—'}</small>`;
+  $('vLate').innerHTML=before?'—':`${(r.late_us/1000).toFixed(2)} <small>ms</small>`;
+  let k=-1; for(let i=0;i<EV.length&&EV[i].t<=t;i++)k=i;
+  if(k!==lastEv||force){lastEv=k;const box=$('log');box.innerHTML='';EV.slice(Math.max(0,k-17),k+1).forEach(e=>{const d=document.createElement('div');d.className=e.c;d.textContent=e.txt;box.appendChild(d)})}
+  for(const c of charts) if(c.cur){const tc=Math.max(vA,Math.min(t,vB));const x=c.x(tc);c.cur.setAttribute('x1',x);c.cur.setAttribute('x2',x);c.cur.style.display=(before||t<vA||t>vB)?'none':''}
+}
+
+const NS='http://www.w3.org/2000/svg';
+const mk=(n,a,p)=>{const e=document.createElementNS(NS,n);for(const k in a)e.setAttribute(k,a[k]);p&&p.appendChild(e);return e};
+const charts=[];
+function chart(svg,yM,yT,lines,shade){
+  const o={svg,cur:null,x:null};
+  o.draw=()=>{
+    const yMax=typeof yM==='function'?yM():yM, yTicks=typeof yT==='function'?yT():yT;
+    svg.innerHTML='';const W=svg.clientWidth,H=svg.clientHeight;if(!W||!H||!R.length)return;
+    const L=40,Rr=10,T=6,B=22,pw=W-L-Rr,ph=H-T-B,span=Math.max(1,vB-vA);
+    const x=t=>L+(t-vA)/span*pw, y=v=>T+ph-Math.max(0,Math.min(v,yMax))/yMax*ph; o.x=x;
+    const vis=R.filter(r=>r.t>=vA&&r.t<=vB);
+    if(shade){let s=null,sl=null;vis.forEach((r,i)=>{const a=r.m==='ACC',l=r.v2v_age_ms>LOST_MS,end=i===vis.length-1;
+      if(a&&s===null)s=r.t; if((!a||end)&&s!==null){mk('rect',{x:x(s),y:T,width:Math.max(1,x(r.t)-x(s)),height:ph,fill:'#e07a33',opacity:.22},svg);s=null}
+      if(l&&sl===null)sl=r.t; if((!l||end)&&sl!==null){mk('rect',{x:x(sl),y:T+ph-6,width:Math.max(1,x(r.t)-x(sl)),height:6,fill:'#e8452c',rx:2},svg);sl=null}})}
+    yTicks.forEach(v=>{mk('line',{x1:L,x2:W-Rr,y1:y(v),y2:y(v),stroke:'#22305f'},svg);mk('text',{x:L-6,y:y(v)+4,'text-anchor':'end'},svg).textContent=v});
+    const step=span>30000?10000:span>12000?5000:2000;
+    for(let t=Math.ceil(vA/step)*step;t<=vB;t+=step) mk('text',{x:x(t),y:H-5,'text-anchor':'middle'},svg).textContent=(t/1000)+' s';
+    lines.forEach(l=>{let d='',pen=false;const n=Math.max(1,Math.floor(vis.length/pw));for(let i=0;i<vis.length;i+=n){const v=l.f(vis[i]);if(typeof v!=='number'){pen=false;continue}d+=(pen?'L':'M')+x(vis[i].t).toFixed(1)+','+y(v).toFixed(1);pen=true}
+      mk('path',{d,fill:'none',stroke:l.c,'stroke-width':2,'stroke-dasharray':l.dash||'','stroke-linejoin':'round'},svg)});
+    o.cur=mk('line',{y1:T,y2:T+ph,stroke:'#f7e463','stroke-width':2},svg);
+  };
+  const ro=new ResizeObserver(()=>{o.draw();render(true)});ro.observe(svg);
+  svg.addEventListener('mousemove',e=>{if(!R.length||!o.x)return;const bb=svg.getBoundingClientRect();const pw=bb.width-50;const t=Math.max(vA,Math.min(vB,vA+(e.clientX-bb.left-40)/pw*(vB-vA)));const r=R[idx(t)];const tip=$('tip');tip.style.display='block';tip.style.left=(e.clientX+14)+'px';tip.style.top=(e.clientY+14)+'px';tip.textContent=`t ${(t/1000).toFixed(2)} s · ${r.m}\ngap ${gtxt(r.gap_cm)} / ${fmt(r.gap_ref_cm)} cm\nv2v age ${r.v2v_age_ms<0?'—':Math.round(r.v2v_age_ms)+' ms'}\nlate ${(r.late_us/1000).toFixed(2)} ms`});
+  svg.addEventListener('mouseleave',()=>$('tip').style.display='none');
+  charts.push(o);return o;
+}
+let lateTop=2;
+chart($('cGap'),GAP_TOP,[0,25,40,GAP_TOP],[{f:r=>r.gap_ref_cm,c:'#c9cfe6',dash:'5 4'},{f:r=>gapOk(r.gap_cm)?r.gap_cm:null,c:'#2fb0b6'}],true);
+chart($('cLate'),()=>lateTop,()=>lateTop<=2?[0,1,2]:lateTop<=5?[0,1,2,5]:[0,lateTop/2,lateTop],[{f:r=>r.late_us/1000,c:'#2fb0b6'}],false);
+function drawAll(){
+  let mx=0;for(const r of R)mx=Math.max(mx,+r.late_us||0);mx/=1000;
+  lateTop=mx<=2?2:mx<=5?5:Math.ceil(mx/5)*5;
+  charts.forEach(c=>c.draw());
+}
+function fitVideo(){
+  const p=$('vidP'),s=$('slot');if(innerWidth<=900){p.style.width='';return}
+  const h=s.clientHeight;if(h>0)p.style.width=Math.round(h*aspect)+'px';
+}
+new ResizeObserver(fitVideo).observe($('app'));
+
+function tick(ts){
+  if(vid.src&&vid.readyState>0){tNow=vid.currentTime*1000+offset}
+  else if(playing){tNow+=(ts-last)*(+$('sSpeed').value); if(tNow>tEnd){tNow=tEnd;setPlay(false)}}
+  last=ts; render(); requestAnimationFrame(tick);
+}
+if(!location.hash.includes('render')) requestAnimationFrame(t=>{last=t;tick(t)});
+function setPlay(p){playing=p;$('bPlay').textContent=p?'❚❚ Pause':'▶ Play';if(vid.src){p?vid.play().catch(()=>{}):vid.pause()}}
+
+$('fCsv').onchange=e=>{const f=e.target.files[0];if(!f)return;f.text().then(t=>load(parse(t),false))};
+$('fVid').onchange=e=>{const f=e.target.files[0];if(!f)return;vid.src=URL.createObjectURL(f);vid.style.display='block';$('vidHint').style.display='none';vid.playbackRate=+$('sSpeed').value;$('hint').textContent='Pause the video where the follower starts moving, then press "Sync".'};
+vid.onloadedmetadata=()=>{if(vid.videoWidth)aspect=vid.videoWidth/vid.videoHeight;fitVideo()};
+vid.onerror=()=>{$('hint').textContent='This browser cannot play that video file (HEVC/H.265?). Convert it to H.264 MP4 and load again.'};
+vid.onended=()=>setPlay(false);
+$('bPlay').onclick=()=>setPlay(!playing);
+$('bRestart').onclick=()=>{if(vid.src)vid.currentTime=0;tNow=vid.src?offset:0;render(true)};
+$('sSpeed').onchange=()=>{vid.playbackRate=+$('sSpeed').value};
+const setOff=v=>{offset=Math.round(v);$('nOff').value=offset;render(true)};
+$('nOff').oninput=e=>setOff(+e.target.value||0);
+$('bM').onclick=()=>setOff(offset-100);$('bP').onclick=()=>setOff(offset+100);
+$('bSyncMove').onclick=()=>{if(!vid.src||!R.length){$('hint').textContent='Load both the CSV and the video first.';return}setOff(tMove-vid.currentTime*1000);$('hint').textContent=`Synced: video ${vid.currentTime.toFixed(2)} s = log ${(tMove/1000).toFixed(2)} s (follower starts moving).`};
+const toggleRec=()=>{document.body.classList.toggle('rec');requestAnimationFrame(()=>{fitVideo();charts.forEach(c=>c.draw())})};
+$('bRec').onclick=toggleRec;
+$('bFull').onclick=()=>{try{document.documentElement.requestFullscreen().catch(()=>{})}catch(e){}};
+document.addEventListener('keydown',e=>{if(e.target.tagName==='INPUT')return;if(e.code==='Space'){e.preventDefault();setPlay(!playing)}if(e.key==='h'||e.key==='H')toggleRec()});
+
+$('bDemo').onclick=()=>{
+  const rows=[];let gap=30,ref=40,mode='ACC',age=-1,ok=0;
+  for(let t=0;t<=24000;t+=20){
+    const moving=t>=1500, cut=t>=8000&&t<12000;
+    age=t<1000?-1:cut?t-8000+20:10+Math.random()*25;
+    if(mode==='ACC'&&age>=0&&age<=500){ok++;if(ok>=5){mode='CACC';ok=0}}else ok=0;
+    if(mode==='CACC'&&age>500)mode='ACC';
+    const tgt=mode==='CACC'?25:40; ref+=Math.sign(tgt-ref)*Math.min(Math.abs(tgt-ref),15*0.02);
+    gap+=(ref+2-gap)*0.03+(Math.random()-.5)*0.8; if(!moving)gap=25;
+    const v=moving?55+(gap-ref)*0.8:0;
+    rows.push({t_ms:t,late_us:990+Math.random()*8,state:moving?'RUN':'WAIT',mode,cut:0,L:moving?Math.round(v):0,R:moving?Math.round(v):0,v_cmd:Math.round(v),v_lead:age<0||cut?-1:55,v2v_age_ms:age,gap_cm:gap,gap_ref_cm:ref,gap_rate:0,lane_err:0});
+  }
+  load(rows,true);
+};
+window.__dash={load:(text)=>load(parse(text),false),setT:(t)=>{tNow=t;render()},setView:(a,b)=>{vA=a;vB=b;drawAll();render(true)},slot:()=>{const b=$('slot').getBoundingClientRect();return{x:b.left,y:b.top,w:b.width,h:b.height}},fit:()=>{document.body.classList.add('rec','render');fitVideo();drawAll()}};
+}
+</script>
+</body>
+</html>
