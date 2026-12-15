@@ -10,7 +10,7 @@ One binary (`platoon`) runs on both cars; `role=leader` / `role=follower` select
 
 **QNX version:** QNX SDP 8.0 · **Target:** Raspberry Pi 5 (aarch64le) on a Yahboom Raspbot V1 chassis, ×2 · **Toolchain:** QNX Momentics IDE / `qcc`
 
-Demo video: `<YOUTUBE_URL>`
+Demo video: `https://youtu.be/RT544fp8vls`
 
 ![Overhead camera next to the follower's replayed log, during the V2V cut](docs/demo_v2v_cut.jpg)
 
